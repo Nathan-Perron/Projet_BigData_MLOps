@@ -1,5 +1,6 @@
 import os
 import re
+import yaml
 import psycopg2
 import polars as pl
 from dotenv import load_dotenv
@@ -8,7 +9,14 @@ from dotenv import load_dotenv
 # Charge les variables d'environnement depuis le fichier .env.
 load_dotenv()
 
-OUTPUT_PATH = "data/issues_cleaned.parquet"
+# Définie le chemin vers le fichier de configuration YAML.
+CONFIG_PATH = "config/config.yaml"
+
+# Charge la configuration depuis le fichier config.yaml.
+with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+    CONFIG = yaml.safe_load(f)
+
+OUTPUT_PATH = CONFIG["paths"]["cleaned_data"]
 
 #
 # Fonction pour nettoyer le texte des issues.

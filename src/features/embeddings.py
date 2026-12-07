@@ -1,4 +1,5 @@
 import os
+import yaml
 import psycopg2
 import polars as pl
 from dotenv import load_dotenv
@@ -9,9 +10,16 @@ from sentence_transformers import SentenceTransformer
 # Charge les variables d'environnement depuis le fichier .env.
 load_dotenv()
 
+# Définie le chemin vers le fichier de configuration YAML.
+CONFIG_PATH = "config/config.yaml"
+
+# Charge la configuration depuis le fichier config.yaml.
+with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+    CONFIG = yaml.safe_load(f)
+
 # Configuration des paramètres pour la génération d'embeddings.
-MODEL_NAME = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-PARQUET_PATH = "data/issues_cleaned.parquet"
+MODEL_NAME = CONFIG["nlp"]["model_name"]
+PARQUET_PATH = CONFIG["paths"]["cleaned_data"]
 
 # 
 # Fonction pour générer et stocker les embeddings des issues.
@@ -37,12 +45,12 @@ def generate_and_store_embeddings():
     # Charge le modèle de génération d'embeddings.
     model = SentenceTransformer(MODEL_NAME)
 
-    print("\nCalcul des embeddings sémantiques (384-d)...")
+    print(f"\nCalcul des embeddings sémantiques ({CONFIG['nlp']['embedding_dim']}-d)...")   
 
     # Calcule les embeddings pour le texte complet des issues.
     embeddings = model.encode(
         full_texts,
-        batch_size=64,
+        batch_size=CONFIG["nlp"]["batch_size"],
         show_progress_bar=True,
         normalize_embeddings=True
     )

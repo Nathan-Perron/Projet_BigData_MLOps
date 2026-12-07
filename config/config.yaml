@@ -1,0 +1,45 @@
+project:
+  name: "GitHub Issue Resolution Time Predictor"
+  version: "1.0.0"
+
+paths:
+  raw_data: "data/issues_raw.parquet"
+  cleaned_data: "data/issues_cleaned.parquet"
+  model_output: "models/resolution_time_model.pkl"
+  drift_report: "reports/data_drift_report.html"
+
+nlp:
+  model_name: "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+  embedding_dim: 384
+  batch_size: 64
+
+training:
+  test_size: 0.30
+  dev_split_ratio: 0.50
+  random_state: 42
+  early_stopping_rounds: 30
+  models:
+    ridge:
+      alpha: 10.0
+    random_forest:
+      n_estimators: 150
+      max_depth: 12
+    lightgbm:
+      objective: "huber"
+      n_estimators: 600
+      learning_rate: 0.02
+      max_depth: 5
+      colsample_bytree: 0.8
+
+monitoring:
+  drift_threshold: 0.3
+  min_production_rows: 30
+
+streaming:
+  bootstrap_servers: "localhost:9092"
+  topic_name: "github-issues-stream"
+  consumer_group: "issue-predictor-group"
+
+api:
+  host: "0.0.0.0"
+  port: 8000

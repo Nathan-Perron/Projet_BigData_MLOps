@@ -1,11 +1,19 @@
+import yaml
 import pickle
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
 
+# Définie le chemin vers le fichier de configuration YAML.
+CONFIG_PATH = "config/config.yaml"
+
+# Charge la configuration depuis le fichier config.yaml.
+with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+    CONFIG = yaml.safe_load(f)
+
 # Configure les chemins pour le modèle entraîné et le modèle NLP.
-MODEL_PATH = "models/resolution_time_model.pkl"
-EMBEDDING_MODEL_NAME = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+MODEL_PATH = CONFIG["paths"]["model_output"]
+EMBEDDING_MODEL_NAME = CONFIG["nlp"]["model_name"]
 
 # Catégories d'association d'auteur pour le one-hot encoding.
 AUTHOR_CATEGORIES = [

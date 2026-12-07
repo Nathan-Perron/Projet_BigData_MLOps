@@ -1,13 +1,15 @@
 import os
+import yaml
 import pickle
 import psycopg2
 import numpy as np
 import polars as pl
 from dotenv import load_dotenv
-from lightgbm import LGBMRegressor, early_stopping
 from sklearn.linear_model import Ridge
+from lightgbm import LGBMRegressor, early_stopping
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.model_selection import train_test_split
+
 from sklearn.metrics import (
     mean_absolute_error,
     median_absolute_error,
@@ -18,9 +20,16 @@ from sklearn.metrics import (
 # Charger les variables d'environnement depuis le fichier .env.
 load_dotenv()
 
+# Définie le chemin vers le fichier de configuration YAML.
+CONFIG_PATH = "config/config.yaml"
+
+# Charge la configuration depuis le fichier config.yaml.
+with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+    CONFIG = yaml.safe_load(f)
+
 # Configuration des chemins pour les fichiers Parquet et le modèle entraîné.
-PARQUET_PATH = "data/issues_cleaned.parquet"
-MODEL_OUTPUT_PATH = "models/resolution_time_model.pkl"
+PARQUET_PATH = CONFIG["paths"]["cleaned_data"]
+MODEL_OUTPUT_PATH = CONFIG["paths"]["model_output"]
 
 
 #
@@ -103,9 +112,12 @@ def calculate_metrics(y_true, y_true_log, y_pred_log):
 def train_model():
     X, y = load_data_and_features()
 
-    # Découpe les données en Train (70%), Dev (15%) et Test (15%) pour l'entraînement et l'évaluation.
-    X_train, X_temp, y_train, y_temp = train_test_split(X, y, test_size=0.30, random_state=42)
-    X_dev, X_test, y_dev, y_test = train_test_split(X_temp, y_temp, test_size=0.50, random_state=42)
+    train_cfg = CONFIG["training"]
+    random_state = train_cfg["random_state"]
+
+    # Découpe les données en Train (70%), Dev (15%) et Test (15%) selon config.yaml.
+    X_train, X_temp, y_train, y_temp = train_test_split(X, y, test_size=train_cfg["test_size"], random_state=random_state)
+    X_dev, X_test, y_dev, y_test = train_test_split(X_temp, y_temp, test_size=train_cfg["dev_split_ratio"], random_state=random_state)
 
     print(f"\nDécoupage des données :\n\t- Train : {X_train.shape[0]} issues\n\t- Dev   : {X_dev.shape[0]} issues\n\t- Test  : {X_test.shape[0]} issues")
 
@@ -114,24 +126,22 @@ def train_model():
     y_dev_log = np.log1p(y_dev)
     y_test_log = np.log1p(y_test)
 
-    # Définition des modèles candidats pour l'entraînement et la sélection.
+    # Définition des modèles candidats à partir des hyperparamètres de config.yaml.
+
+    models_cfg = train_cfg["models"]
+
     models = {
-        "Ridge": Ridge(alpha=10.0, random_state=42),
+        "Ridge": Ridge(**models_cfg["ridge"], random_state=random_state),
 
         "RandomForest": RandomForestRegressor(
-            n_estimators=150,
-            max_depth=12,
+            **models_cfg["random_forest"],
             n_jobs=-1,
-            random_state=42
+            random_state=random_state
         ),
 
         "LightGBM": LGBMRegressor(
-            objective="huber",
-            n_estimators=600,
-            learning_rate=2e-2,
-            max_depth=5,
-            colsample_bytree=0.8,
-            random_state=42,
+            **models_cfg["lightgbm"],
+            random_state=random_state,
             verbosity=-1
         )
     }
@@ -151,7 +161,7 @@ def train_model():
                 y_train_log,
                 eval_X=X_dev,
                 eval_y=y_dev_log,
-                callbacks=[early_stopping(stopping_rounds=30, verbose=False)]
+                callbacks=[early_stopping(stopping_rounds=train_cfg["early_stopping_rounds"], verbose=False)]
             )
 
         else:
@@ -161,11 +171,8 @@ def train_model():
         y_dev_pred_log = model.predict(X_dev)
         dev_metrics = calculate_metrics(y_dev, y_dev_log, y_dev_pred_log)
 
-        print(f"\n[Modèle {name} - Évaluation sur Dev]")
-        print(f"\t- MAE   (Erreur Absolue Moyenne)               : {dev_metrics["MAE"]:.2f} heures")
-        print(f"\t- MdAE  (Erreur Absolue Médiane)               : {dev_metrics["MdAE"]:.2f} heures")
-        print(f"\t- RMSE  (Racine de l'Erreur Quadratique Moyenne) : {dev_metrics["RMSE"]:.2f} heures")
-        print(f"\t- RMSLE (Erreur Logarithmique Quadratique)     : {dev_metrics["RMSLE"]:.4f}")
+        print(f"\n[Modèle {name} - Validation Dev]")
+        print(f"\t- MAE   : {dev_metrics['MAE']:.2f} h\n\t- MdAE : {dev_metrics['MdAE']:.2f} h\n\t- RMSE : {dev_metrics['RMSE']:.2f} h\n\t- RMSLE : {dev_metrics['RMSLE']:.4f}")
 
         # Récupère le meilleur modèle basé sur la métrique MdAE (Erreur Absolue Médiane) sur le jeu Dev.
         if(dev_metrics["MdAE"] < best_dev_mdae):
@@ -178,15 +185,15 @@ def train_model():
     test_metrics = calculate_metrics(y_test, y_test_log, y_test_pred_log)
 
     # Affiche les métriques finales sur le jeu Test pour le meilleur modèle sélectionné.
-    print(f"\n--- Évaluation finale sur Test (modèle : {best_name}) ---")
-    print(f"\t- MAE   (Erreur Absolue Moyenne)               : {test_metrics["MAE"]:.2f} heures")
-    print(f"\t- MdAE  (Erreur Absolue Médiane)               : {test_metrics["MdAE"]:.2f} heures")
-    print(f"\t- RMSE  (Racine de l'Erreur Quadratique Moyenne) : {test_metrics["RMSE"]:.2f} heures")
-    print(f"\t- RMSLE (Erreur Logarithmique Quadratique)     : {test_metrics["RMSLE"]:.4f}")
+    print(f"\n--- Évaluation finale sur le jeu de test (modèle : {best_name}) ---")
+    print(f"\t- MAE   (Erreur Absolue Moyenne)               : {test_metrics['MAE']:.2f} heures")
+    print(f"\t- MdAE  (Erreur Absolue Médiane)               : {test_metrics['MdAE']:.2f} heures")
+    print(f"\t- RMSE  (Racine de l'Erreur Quadratique Moyenne) : {test_metrics['RMSE']:.2f} heures")
+    print(f"\t- RMSLE (Erreur Logarithmique Quadratique)     : {test_metrics['RMSLE']:.4f}")
 
     # Exporte le meilleur modèle entraîné dans un fichier .pkl.
 
-    os.makedirs("models", exist_ok=True)
+    os.makedirs(os.path.dirname(MODEL_OUTPUT_PATH), exist_ok=True)
 
     with open(MODEL_OUTPUT_PATH, "wb") as f:
         pickle.dump(best_model, f)
