@@ -12,7 +12,7 @@ with open(CONFIG_PATH, "r", encoding="utf-8") as f:
     CONFIG = yaml.safe_load(f)
 
 # Configure les chemins pour le modèle entraîné et le modèle NLP.
-MODEL_PATH = CONFIG["paths"]["model_output"]
+MODEL_PATH = CONFIG["paths"]["best_model_output"]
 EMBEDDING_MODEL_NAME = CONFIG["nlp"]["model_name"]
 
 # Catégories d'association d'auteur pour le one-hot encoding.

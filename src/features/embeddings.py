@@ -45,7 +45,7 @@ def generate_and_store_embeddings():
     # Charge le modèle de génération d'embeddings.
     model = SentenceTransformer(MODEL_NAME)
 
-    print(f"\nCalcul des embeddings sémantiques ({CONFIG['nlp']['embedding_dim']}-d)...")   
+    print(f"\nCalcul des embeddings sémantiques ({CONFIG["nlp"]["embedding_dim"]}-d)...")   
 
     # Calcule les embeddings pour le texte complet des issues.
     embeddings = model.encode(

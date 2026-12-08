@@ -29,7 +29,10 @@ with open(CONFIG_PATH, "r", encoding="utf-8") as f:
 
 # Configuration des chemins pour les fichiers Parquet et le modèle entraîné.
 PARQUET_PATH = CONFIG["paths"]["cleaned_data"]
-MODEL_OUTPUT_PATH = CONFIG["paths"]["model_output"]
+MODEL_OUTPUT_PATH = CONFIG["paths"]["best_model_output"]
+
+# Crée le répertoire pour le modèle si celui-ci n'existe pas déjà.
+os.makedirs(os.path.dirname(MODEL_OUTPUT_PATH), exist_ok=True)
 
 
 #
@@ -116,8 +119,8 @@ def train_model():
     random_state = train_cfg["random_state"]
 
     # Découpe les données en Train (70%), Dev (15%) et Test (15%) selon config.yaml.
-    X_train, X_temp, y_train, y_temp = train_test_split(X, y, test_size=train_cfg["test_size"], random_state=random_state)
-    X_dev, X_test, y_dev, y_test = train_test_split(X_temp, y_temp, test_size=train_cfg["dev_split_ratio"], random_state=random_state)
+    X_train, X_temp, y_train, y_temp = train_test_split(X, y, test_size=train_cfg["train_test_split_ratio"], random_state=random_state)
+    X_dev, X_test, y_dev, y_test = train_test_split(X_temp, y_temp, test_size=train_cfg["dev_test_split_ratio"], random_state=random_state)
 
     print(f"\nDécoupage des données :\n\t- Train : {X_train.shape[0]} issues\n\t- Dev   : {X_dev.shape[0]} issues\n\t- Test  : {X_test.shape[0]} issues")
 
@@ -144,6 +147,12 @@ def train_model():
             random_state=random_state,
             verbosity=-1
         )
+    }
+
+    save_models = {
+        "Ridge": CONFIG["paths"]["ridge_model_output"],
+        "RandomForest": CONFIG["paths"]["random_forest_model_output"],
+        "LightGBM": CONFIG["paths"]["lightgbm_model_output"]
     }
 
     best_model = None
@@ -174,6 +183,12 @@ def train_model():
         print(f"\n[Modèle {name} - Validation Dev]")
         print(f"\t- MAE   : {dev_metrics['MAE']:.2f} h\n\t- MdAE : {dev_metrics['MdAE']:.2f} h\n\t- RMSE : {dev_metrics['RMSE']:.2f} h\n\t- RMSLE : {dev_metrics['RMSLE']:.4f}")
 
+        # Sauvegarde le modèle entraîné dans un fichier .pkl.
+        with open(save_models[name], "wb") as f:
+            pickle.dump(model, f)
+
+        print(f"\nModèle {name} sauvegardé dans : {save_models[name]}")
+
         # Récupère le meilleur modèle basé sur la métrique MdAE (Erreur Absolue Médiane) sur le jeu Dev.
         if(dev_metrics["MdAE"] < best_dev_mdae):
             best_dev_mdae = dev_metrics["MdAE"]
@@ -191,14 +206,11 @@ def train_model():
     print(f"\t- RMSE  (Racine de l'Erreur Quadratique Moyenne) : {test_metrics['RMSE']:.2f} heures")
     print(f"\t- RMSLE (Erreur Logarithmique Quadratique)     : {test_metrics['RMSLE']:.4f}")
 
-    # Exporte le meilleur modèle entraîné dans un fichier .pkl.
-
-    os.makedirs(os.path.dirname(MODEL_OUTPUT_PATH), exist_ok=True)
-
+    # Sauvegarde le meilleur modèle entraîné dans un fichier .pkl.
     with open(MODEL_OUTPUT_PATH, "wb") as f:
         pickle.dump(best_model, f)
 
-    print(f"\nModèle sauvegardé dans : {MODEL_OUTPUT_PATH}")
+    print(f"\nMeilleur modèle sauvegardé dans : {MODEL_OUTPUT_PATH}")
 
 
 if(__name__ == "__main__"):
