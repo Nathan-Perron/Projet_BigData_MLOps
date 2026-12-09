@@ -1,82 +1,61 @@
+"""
+Rattrapage : calcule les embeddings des issues de la table `issues` qui n'en ont pas
+(collecte batch initiale, ou changement de modèle d'embedding après remise à NULL).
+Le consumer Kafka s'en charge déjà pour les nouvelles issues.
+
+Lancement (depuis la racine) :
+  python -m src.features.embeddings
+"""
 import os
 import psycopg2
-import polars as pl
 from dotenv import load_dotenv
-from sentence_transformers import SentenceTransformer
+
+from src.features.text import build_full_text, load_embedder, embed, to_pgvector
 
 
-# Charge les variables d'environnement depuis le fichier .env.
 load_dotenv()
 
-# Configuration des paramètres pour la génération d'embeddings.
-MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
-PARQUET_PATH = "data/issues_cleaned.parquet"
+BATCH_SIZE = 500
 
-# 
-# Fonction pour générer et stocker les embeddings des issues.
-#
-def generate_and_store_embeddings():
 
-    # Vérifie si le fichier Parquet existe avant de continuer.
-    if(not os.path.exists(PARQUET_PATH)):
-        raise FileNotFoundError(f"Le fichier {PARQUET_PATH} n'existe pas.")
-
-    print(f"Chargement des données nettoyées depuis : {PARQUET_PATH}...")
-
-    df = pl.read_parquet(PARQUET_PATH)
-
-    # Prépare les données pour la génération d'embeddings.
-    issue_ids = df["issue_id"].to_list()
-    full_texts = df["full_text"].to_list()
-
-    print(f"\nNombre d'issues à vectoriser : {len(full_texts)}")
-
-    print(f"\nChargement du modèle NLP ({MODEL_NAME})...")
-
-    # Charge le modèle de génération d'embeddings.
-    model = SentenceTransformer(MODEL_NAME)
-
-    print("\nCalcul des embeddings sémantiques (384-d)...")
-
-    # Calcule les embeddings pour le texte complet des issues.
-    embeddings = model.encode(
-        full_texts,
-        batch_size=64,
-        show_progress_bar=True,
-        normalize_embeddings=True
-    )
-
-    print("\nMise à jour des vecteurs dans PostgreSQL (pgvector)...")
-
+def fill_missing_embeddings():
     conn = psycopg2.connect(
         dbname=os.getenv("DB_NAME"),
         user=os.getenv("DB_USER"),
         password=os.getenv("DB_PASSWORD"),
         host=os.getenv("DB_HOST"),
         port=os.getenv("DB_PORT"),
-        sslmode="require"
+        sslmode=os.getenv("DB_SSLMODE", "require")
     )
-    cursor = conn.cursor()
 
-    # Requête SQL pour mettre à jour les embeddings dans la base de données.
-    update_query = """
-    UPDATE issues
-    SET title_body_embedding = %s::vector
-    WHERE issue_id = %s AND title_body_embedding IS NULL;
-    """
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT issue_id, title, body_clean FROM issues WHERE title_body_embedding IS NULL;")
+        rows = cursor.fetchall()
 
-    # Formate les données pour l'insertion.
-    updates = [(embedding.tolist(), int(issue_id)) for issue_id, embedding in zip(issue_ids, embeddings)]
+    print(f"Issues sans embedding : {len(rows)}")
 
-    # Insert les embeddings dans la base de données.
-    cursor.executemany(update_query, updates)
-    conn.commit()
+    if(not rows):
+        conn.close()
+        return
 
-    print(f"\nSuccès ! {len(updates)} vecteurs insérés dans 'title_body_embedding'.")
+    model = load_embedder()
 
-    cursor.close()
+    for start in range(0, len(rows), BATCH_SIZE):
+        batch = rows[start:start + BATCH_SIZE]
+        texts = [build_full_text(title, body) for _, title, body in batch]
+        embeddings = embed(model, texts)
+
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                "UPDATE issues SET title_body_embedding = %s::vector WHERE issue_id = %s;",
+                [(to_pgvector(e), issue_id) for (issue_id, _, _), e in zip(batch, embeddings)]
+            )
+        conn.commit()
+        print(f"  -> {min(start + BATCH_SIZE, len(rows))}/{len(rows)}")
+
     conn.close()
+    print("Terminé.")
 
 
 if(__name__ == "__main__"):
-    generate_and_store_embeddings()
+    fill_missing_embeddings()

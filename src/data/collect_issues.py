@@ -24,7 +24,7 @@ conn = psycopg2.connect(
 cursor = conn.cursor()
 
 # Requête de recherche pour récupérer les issues fermées avec le label "bug" et plus de 500 étoiles.
-base_query = "is:issue is:closed label:bug stars:>250"
+base_query = "is:issue is:closed label:bug stars:>150"
 MAX_ISSUES = 5000
 
 print(f"Extraction de {MAX_ISSUES} issues via : \"{base_query}\"...")
