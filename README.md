@@ -44,9 +44,6 @@ git clone https://github.com/Nathan-Perron/Projet_BigData_MLOps.git
 | **Perron Nathan** | Nathan.Perron.Etu@univ-lemans.fr |
 
 
-python -c "from src.models.train import load_data_and_features; import numpy as np; X, y = load_data_and_features(); np.savez_compressed('data/features_cache.npz', X=X, y=y); print('Cache sauvegardé :', X.shape)"
-
-
 Étape A — API FastAPI + Logging & Métriques (src/api/main.py) :
 Ajouter l'enregistrement de chaque prédiction dans une table PostgreSQL predictions_log (indispensable pour nourrir le Data Drift) et exposer un endpoint /metrics pour Prometheus.
 

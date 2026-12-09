@@ -4,6 +4,7 @@ project:
 
 paths:
   cleaned_data: "data/issues_cleaned.parquet"
+  features_cache: "data/features_cache.npz"
 
   best_model_output: "models/best_resolution_time_model.pkl"
   baseline_median_model_output: "models/baseline_median_model.pkl"
@@ -32,42 +33,42 @@ training:
       strategy: median
 
     ridge:
-      alpha: 486.35049
+      alpha: 497.56388
 
     random_forest:
       n_estimators: 300
-      max_depth: 7
-      min_samples_leaf: 3
+      max_depth: 4
+      min_samples_leaf: 7
       max_features: sqrt
 
     lightgbm_huber:
-      alpha: 0.68436
-      learning_rate: 0.00806
-      max_depth: 5
-      num_leaves: 25
-      min_child_samples: 57
-      colsample_bytree: 0.42429
+      alpha: 0.54925
+      learning_rate: 0.0051
+      max_depth: 7
+      num_leaves: 51
+      min_child_samples: 19
+      colsample_bytree: 0.40396
       objective: huber
       n_estimators: 800
 
     lightgbm_l1:
-      learning_rate: 0.03285
-      max_depth: 6
-      num_leaves: 45
-      min_child_samples: 10
-      colsample_bytree: 0.41495
+      learning_rate: 0.00595
+      max_depth: 7
+      num_leaves: 52
+      min_child_samples: 29
+      colsample_bytree: 0.42748
       objective: mae
       n_estimators: 800
       
     lightgbm_regularized:
-      learning_rate: 0.00588
+      learning_rate: 0.00553
       max_depth: 4
-      num_leaves: 15
-      min_child_samples: 69
-      subsample: 0.70661
-      colsample_bytree: 0.34884
-      reg_alpha: 2.33596
-      reg_lambda: 0.75911
+      num_leaves: 11
+      min_child_samples: 72
+      subsample: 0.6665
+      colsample_bytree: 0.30324
+      reg_alpha: 8.59199
+      reg_lambda: 1.15631
       objective: huber
       n_estimators: 800
 

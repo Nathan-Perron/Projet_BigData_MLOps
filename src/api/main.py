@@ -1,12 +1,14 @@
-import os
 import sys
 from pathlib import Path
 
-# Ajoute la racine du projet au sys.path pour permettre l'exécution directe du script.
+# Ajoute le répertoire racine du projet au sys.path pour permettre l'importation des modules src.
+
 ROOT_DIR = Path(__file__).resolve().parents[2]
-if str(ROOT_DIR) not in sys.path:
+
+if(str(ROOT_DIR) not in sys.path):
     sys.path.insert(0, str(ROOT_DIR))
 
+import os
 import time
 import yaml
 import pickle
@@ -16,8 +18,9 @@ from typing import Literal
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 from contextlib import asynccontextmanager
+from fastapi.responses import RedirectResponse
 from fastapi import FastAPI, HTTPException, Response
-from prometheus_client import Counter, Histogram, generate_latest, CONTENT_TYPE_LATEST
+from prometheus_client import Counter, Histogram, CollectorRegistry, generate_latest, CONTENT_TYPE_LATEST
 
 from src.models.predict import IssueTimePredictor
 
@@ -26,7 +29,9 @@ from src.models.predict import IssueTimePredictor
 load_dotenv()
 
 # Charge la configuration depuis le fichier config.yaml.
+
 CONFIG_PATH = "config/config.yaml"
+
 with open(CONFIG_PATH, "r", encoding="utf-8") as f:
     CONFIG = yaml.safe_load(f)
 
@@ -41,20 +46,25 @@ MODEL_REGISTRY_PATHS = {
     "lightgbm_regularized": CONFIG["paths"]["lightgbm_regularized_model_output"],
 }
 
-# --- Métriques Prometheus ---
+# --- Métriques Prometheus (registre isolé pour éviter DuplicateTimeseries sous Windows) ---
+PROMETHEUS_REGISTRY = CollectorRegistry()
+
 PREDICTION_COUNTER = Counter(
     "github_issue_predictions_total",
     "Nombre total de prédictions effectuées",
-    ["author_association", "model_name", "status"]
+    ["author_association", "model_name", "status"],
+    registry=PROMETHEUS_REGISTRY
 )
 PREDICTION_LATENCY = Histogram(
     "github_issue_prediction_duration_seconds",
-    "Temps d'exécution de l'inférence (NLP + Modèle ML) en secondes"
+    "Temps d'exécution de l'inférence (NLP + Modèle ML) en secondes",
+    registry=PROMETHEUS_REGISTRY
 )
 PREDICTED_HOURS_HIST = Histogram(
     "github_issue_predicted_hours",
     "Distribution des temps de résolution prédits en heures",
-    buckets=[1, 6, 12, 24, 48, 72, 168, 336, 720]
+    buckets=[1, 6, 12, 24, 48, 72, 168, 336, 720],
+    registry=PROMETHEUS_REGISTRY
 )
 
 ml_state = {}
@@ -176,6 +186,11 @@ class PredictionResponse(BaseModel):
     author_association: str
 
 
+@app.get("/", include_in_schema=False)
+def root():
+    return RedirectResponse(url="/docs")
+
+
 @app.get("/health")
 def health_check():
     loaded = list(ml_state.get("models", {}).keys())
@@ -197,7 +212,7 @@ def list_models():
 @app.get("/metrics")
 def metrics():
     """Endpoint exposé pour le scraping Prometheus."""
-    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+    return Response(content=generate_latest(PROMETHEUS_REGISTRY), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.post("/predict", response_model=PredictionResponse)
@@ -264,10 +279,10 @@ def predict_resolution_time(issue: IssueRequest):
     )
 
 
-if __name__ == "__main__":
+if(__name__ == "__main__"):
     uvicorn.run(
-        "src.api.main:app",
+        app,
         host=CONFIG["api"]["host"],
         port=CONFIG["api"]["port"],
-        reload=True
+        reload=False
     )
