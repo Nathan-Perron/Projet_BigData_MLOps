@@ -6,6 +6,7 @@ import numpy as np
 import polars as pl
 from dotenv import load_dotenv
 from sklearn.linear_model import Ridge
+from sklearn.dummy import DummyRegressor
 from lightgbm import LGBMRegressor, early_stopping
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.model_selection import train_test_split
@@ -134,6 +135,8 @@ def train_model():
     models_cfg = train_cfg["models"]
 
     models = {
+        "Baseline_Median": DummyRegressor(**models_cfg["baseline_median"]),
+
         "Ridge": Ridge(**models_cfg["ridge"], random_state=random_state),
 
         "RandomForest": RandomForestRegressor(
@@ -142,17 +145,32 @@ def train_model():
             random_state=random_state
         ),
 
-        "LightGBM": LGBMRegressor(
-            **models_cfg["lightgbm"],
+        "LightGBM_Huber": LGBMRegressor(
+            **models_cfg["lightgbm_huber"],
             random_state=random_state,
             verbosity=-1
-        )
+        ),
+
+        "LightGBM_L1": LGBMRegressor(
+            **models_cfg["lightgbm_l1"],
+            random_state=random_state,
+            verbosity=-1
+        ),
+
+        "LightGBM_Regularized": LGBMRegressor(
+            **models_cfg["lightgbm_regularized"],
+            random_state=random_state,
+            verbosity=-1
+        ),
     }
 
     save_models = {
+        "Baseline_Median": CONFIG["paths"]["baseline_median_model_output"],
         "Ridge": CONFIG["paths"]["ridge_model_output"],
         "RandomForest": CONFIG["paths"]["random_forest_model_output"],
-        "LightGBM": CONFIG["paths"]["lightgbm_model_output"]
+        "LightGBM_Huber": CONFIG["paths"]["lightgbm_huber_model_output"],
+        "LightGBM_L1": CONFIG["paths"]["lightgbm_l1_model_output"],
+        "LightGBM_Regularized": CONFIG["paths"]["lightgbm_regularized_model_output"],
     }
 
     best_model = None
@@ -163,16 +181,14 @@ def train_model():
 
     for name, model in models.items():
 
-        # Ajoute un early stopping pour LightGBM afin d'éviter le surapprentissage.
-        if(name == "LightGBM"):
+        # Ajoute un early stopping pour toutes les variantes de LightGBM afin d'éviter le surapprentissage.
+        if(name.startswith("LightGBM")):
             model.fit(
                 X_train,
                 y_train_log,
-                eval_X=X_dev,
-                eval_y=y_dev_log,
+                eval_set=[(X_dev, y_dev_log)],
                 callbacks=[early_stopping(stopping_rounds=train_cfg["early_stopping_rounds"], verbose=False)]
             )
-
         else:
             model.fit(X_train, y_train_log)
 
@@ -190,7 +206,7 @@ def train_model():
         print(f"\nModèle {name} sauvegardé dans : {save_models[name]}")
 
         # Récupère le meilleur modèle basé sur la métrique MdAE (Erreur Absolue Médiane) sur le jeu Dev.
-        if(dev_metrics["MdAE"] < best_dev_mdae):
+        if((name != "Baseline_Median") and (dev_metrics["MdAE"] < best_dev_mdae)):
             best_dev_mdae = dev_metrics["MdAE"]
             best_name = name
             best_model = model

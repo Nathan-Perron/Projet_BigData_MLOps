@@ -6,9 +6,12 @@ paths:
   cleaned_data: "data/issues_cleaned.parquet"
 
   best_model_output: "models/best_resolution_time_model.pkl"
+  baseline_median_model_output: "models/baseline_median_model.pkl"
   ridge_model_output: "models/ridge_model.pkl"
   random_forest_model_output: "models/random_forest_model.pkl"
-  lightgbm_model_output: "models/lightgbm_model.pkl"
+  lightgbm_huber_model_output: "models/lightgbm_huber_model.pkl"
+  lightgbm_l1_model_output: "models/lightgbm_l1_model.pkl"
+  lightgbm_regularized_model_output: "models/lightgbm_regularized_model.pkl"
 
   # drift_report: "reports/data_drift_report.html"
 
@@ -25,20 +28,48 @@ training:
   early_stopping_rounds: 30
 
   models:
+    baseline_median:
+      strategy: median
 
     ridge:
-      alpha: 10.0
+      alpha: 486.35049
 
     random_forest:
-      n_estimators: 150
-      max_depth: 12
+      n_estimators: 300
+      max_depth: 7
+      min_samples_leaf: 3
+      max_features: sqrt
 
-    lightgbm:
-      objective: "huber"
-      n_estimators: 600
-      learning_rate: 0.02
+    lightgbm_huber:
+      alpha: 0.68436
+      learning_rate: 0.00806
       max_depth: 5
-      colsample_bytree: 0.8
+      num_leaves: 25
+      min_child_samples: 57
+      colsample_bytree: 0.42429
+      objective: huber
+      n_estimators: 800
+
+    lightgbm_l1:
+      learning_rate: 0.03285
+      max_depth: 6
+      num_leaves: 45
+      min_child_samples: 10
+      colsample_bytree: 0.41495
+      objective: mae
+      n_estimators: 800
+      
+    lightgbm_regularized:
+      learning_rate: 0.00588
+      max_depth: 4
+      num_leaves: 15
+      min_child_samples: 69
+      subsample: 0.70661
+      colsample_bytree: 0.34884
+      reg_alpha: 2.33596
+      reg_lambda: 0.75911
+      objective: huber
+      n_estimators: 800
 
 mlflow:
   image: ghcr.io/mlflow/mlflow:v3.18.0

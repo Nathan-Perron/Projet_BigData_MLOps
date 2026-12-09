@@ -30,10 +30,10 @@ AUTHOR_CATEGORIES = [
 class IssueTimePredictor:
 
     #
-    # Initialise la classe en chargeant le modèle NLP et le modèle LightGBM.
+    # Initialise la classe en chargeant le modèle NLP et le meilleur modèle.
     #
     def __init__(self):
-        print("Chargement du modèle NLP et du modèle LightGBM...")
+        print("Chargement du modèle NLP et du meilleur modèle...")
 
         self.nlp_model = SentenceTransformer(EMBEDDING_MODEL_NAME)
         self.ml_model = pickle.load(open(MODEL_PATH, "rb"))
