@@ -1,5 +1,16 @@
 import os
+import sys
+from pathlib import Path
+
+# Ajoute la racine du projet au sys.path pour permettre l'exécution directe du script.
+ROOT_DIR = Path(__file__).resolve().parents[2]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
 import time
+import yaml
+import pickle
+import uvicorn
 import psycopg2
 from typing import Literal
 from dotenv import load_dotenv
@@ -14,11 +25,27 @@ from src.models.predict import IssueTimePredictor
 # Charge les variables d'environnement depuis le fichier .env.
 load_dotenv()
 
+# Charge la configuration depuis le fichier config.yaml.
+CONFIG_PATH = "config/config.yaml"
+with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+    CONFIG = yaml.safe_load(f)
+
+# Correspondance entre le nom exposé dans l'API et la clé dans config.yaml -> paths.
+MODEL_REGISTRY_PATHS = {
+    "best": CONFIG["paths"]["best_model_output"],
+    "baseline_median": CONFIG["paths"]["baseline_median_model_output"],
+    "ridge": CONFIG["paths"]["ridge_model_output"],
+    "random_forest": CONFIG["paths"]["random_forest_model_output"],
+    "lightgbm_huber": CONFIG["paths"]["lightgbm_huber_model_output"],
+    "lightgbm_l1": CONFIG["paths"]["lightgbm_l1_model_output"],
+    "lightgbm_regularized": CONFIG["paths"]["lightgbm_regularized_model_output"],
+}
+
 # --- Métriques Prometheus ---
 PREDICTION_COUNTER = Counter(
     "github_issue_predictions_total",
     "Nombre total de prédictions effectuées",
-    ["author_association", "status"]
+    ["author_association", "model_name", "status"]
 )
 PREDICTION_LATENCY = Histogram(
     "github_issue_prediction_duration_seconds",
@@ -30,7 +57,7 @@ PREDICTED_HOURS_HIST = Histogram(
     buckets=[1, 6, 12, 24, 48, 72, 168, 336, 720]
 )
 
-ml_models = {}
+ml_state = {}
 
 
 def get_db_connection():
@@ -53,6 +80,7 @@ def init_predictions_table():
             id SERIAL PRIMARY KEY,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             source VARCHAR(50) DEFAULT 'api',
+            model_name VARCHAR(50) DEFAULT 'best',
             title TEXT NOT NULL,
             body TEXT,
             author_association VARCHAR(50),
@@ -65,7 +93,14 @@ def init_predictions_table():
     conn.close()
 
 
-def log_prediction_to_db(title: str, body: str, author_association: str, predicted_hours: float, source: str = "api"):
+def log_prediction_to_db(
+    title: str,
+    body: str,
+    author_association: str,
+    predicted_hours: float,
+    model_name: str = "best",
+    source: str = "api"
+):
     """Enregistre la requête et la prédiction dans PostgreSQL."""
     try:
         conn = get_db_connection()
@@ -73,10 +108,10 @@ def log_prediction_to_db(title: str, body: str, author_association: str, predict
         full_length = len(f"{title} {body}".strip())
         cursor.execute(
             """
-            INSERT INTO predictions_log (source, title, body, author_association, text_length, predicted_hours)
-            VALUES (%s, %s, %s, %s, %s, %s);
+            INSERT INTO predictions_log (source, model_name, title, body, author_association, text_length, predicted_hours)
+            VALUES (%s, %s, %s, %s, %s, %s, %s);
             """,
-            (source, title, body, author_association, full_length, predicted_hours)
+            (source, model_name, title, body, author_association, full_length, predicted_hours)
         )
         conn.commit()
         cursor.close()
@@ -87,18 +122,32 @@ def log_prediction_to_db(title: str, body: str, author_association: str, predict
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    print("Initialisation de la table predictions_log et chargement du modèle...")
+    print("Initialisation de la table predictions_log et chargement des modèles...")
     init_predictions_table()
-    ml_models["predictor"] = IssueTimePredictor()
+
+    # Charge une seule instance de IssueTimePredictor (pour partager le modèle NLP en mémoire).
+    base_predictor = IssueTimePredictor()
+    loaded_regressors = {}
+
+    for model_key, model_path in MODEL_REGISTRY_PATHS.items():
+        if os.path.exists(model_path):
+            with open(model_path, "rb") as f:
+                loaded_regressors[model_key] = pickle.load(f)
+            print(f"  [OK] Modèle '{model_key}' chargé depuis {model_path}")
+        else:
+            print(f"  [Skip] Modèle '{model_key}' introuvable ({model_path})")
+
+    ml_state["predictor"] = base_predictor
+    ml_state["models"] = loaded_regressors
     print("API prête à recevoir des requêtes !")
     yield
-    ml_models.clear()
+    ml_state.clear()
 
 
 app = FastAPI(
-    title="GitHub Issue Resolution Time API",
-    description="API MLOps de prédiction du temps de résolution d'une issue GitHub (NLP Multilingue + LightGBM).",
-    version="1.0.0",
+    title=CONFIG["project"]["name"],
+    description="API MLOps de prédiction du temps de résolution d'une issue GitHub (NLP Multilingue + Modèles ML au choix).",
+    version=CONFIG["project"]["version"],
     lifespan=lifespan
 )
 
@@ -109,9 +158,19 @@ class IssueRequest(BaseModel):
     author_association: Literal[
         "COLLABORATOR", "CONTRIBUTOR", "MEMBER", "NONE", "OWNER"
     ] = Field(default="NONE", json_schema_extra={"example": "CONTRIBUTOR"})
+    model_name: Literal[
+        "best",
+        "baseline_median",
+        "ridge",
+        "random_forest",
+        "lightgbm_huber",
+        "lightgbm_l1",
+        "lightgbm_regularized"
+    ] = Field(default="best", json_schema_extra={"example": "best"})
 
 
 class PredictionResponse(BaseModel):
+    model_used: str
     estimated_hours: float
     estimated_days: float
     author_association: str
@@ -119,7 +178,20 @@ class PredictionResponse(BaseModel):
 
 @app.get("/health")
 def health_check():
-    return {"status": "healthy", "model_loaded": "predictor" in ml_models}
+    loaded = list(ml_state.get("models", {}).keys())
+    return {
+        "status": "healthy" if loaded else "degraded",
+        "loaded_models": loaded
+    }
+
+
+@app.get("/models")
+def list_models():
+    """Retourne la liste des modèles ML disponibles pour l'inférence."""
+    return {
+        "default": "best",
+        "available_models": list(ml_state.get("models", {}).keys())
+    }
 
 
 @app.get("/metrics")
@@ -130,29 +202,72 @@ def metrics():
 
 @app.post("/predict", response_model=PredictionResponse)
 def predict_resolution_time(issue: IssueRequest):
-    predictor = ml_models.get("predictor")
-    if not predictor:
-        PREDICTION_COUNTER.labels(author_association=issue.author_association, status="error").inc()
-        raise HTTPException(status_code=503, detail="Modèle non chargé en mémoire.")
+    predictor = ml_state.get("predictor")
+    models_dict = ml_state.get("models", {})
+
+    if not predictor or not models_dict:
+        PREDICTION_COUNTER.labels(
+            author_association=issue.author_association,
+            model_name=issue.model_name,
+            status="error"
+        ).inc()
+        raise HTTPException(status_code=503, detail="Aucun modèle chargé en mémoire.")
+
+    selected_regressor = models_dict.get(issue.model_name)
+    if selected_regressor is None:
+        PREDICTION_COUNTER.labels(
+            author_association=issue.author_association,
+            model_name=issue.model_name,
+            status="error"
+        ).inc()
+        raise HTTPException(
+            status_code=404,
+            detail=f"Le modèle '{issue.model_name}' n'est pas disponible. Modèles chargés : {list(models_dict.keys())}"
+        )
 
     start_time = time.perf_counter()
+
+    # Injecte le régresseur choisi par l'utilisateur dans le prédicteur NLP partagé.
+    predictor.ml_model = selected_regressor
     hours = predictor.predict(
         title=issue.title,
         body=issue.body,
         author_association=issue.author_association
     )
+
     duration = time.perf_counter() - start_time
 
     # Mise à jour des métriques Prometheus
     PREDICTION_LATENCY.observe(duration)
     PREDICTED_HOURS_HIST.observe(hours)
-    PREDICTION_COUNTER.labels(author_association=issue.author_association, status="success").inc()
+    PREDICTION_COUNTER.labels(
+        author_association=issue.author_association,
+        model_name=issue.model_name,
+        status="success"
+    ).inc()
 
     # Sauvegarde en base pour le monitoring de Data Drift
-    log_prediction_to_db(issue.title, issue.body, issue.author_association, hours, source="api")
+    log_prediction_to_db(
+        title=issue.title,
+        body=issue.body,
+        author_association=issue.author_association,
+        predicted_hours=hours,
+        model_name=issue.model_name,
+        source="api"
+    )
 
     return PredictionResponse(
+        model_used=issue.model_name,
         estimated_hours=round(hours, 2),
         estimated_days=round(hours / 24, 2),
         author_association=issue.author_association
+    )
+
+
+if __name__ == "__main__":
+    uvicorn.run(
+        "src.api.main:app",
+        host=CONFIG["api"]["host"],
+        port=CONFIG["api"]["port"],
+        reload=True
     )

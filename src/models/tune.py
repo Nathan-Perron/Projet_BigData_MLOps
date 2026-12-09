@@ -44,7 +44,15 @@ def format_parameters(parameters, extra = None):
 
 # Optimise tous les modèles candidats en utilisant Optuna avec validation croisée (5-Fold CV).
 def tune_all_models(n_trials_ridge = 50, n_trials_rf = 40, n_trials_lgbm = 80, n_splits = 5):
-    X, y = load_data_and_features()
+    cache_path = ROOT_DIR / "data" / "features_cache.npz"
+
+    if(cache_path.exists()):
+        print(f"Chargement rapide des features depuis le cache local : {cache_path}")
+        cached_data = np.load(cache_path)
+        X, y = cached_data["X"], cached_data["y"]
+        print(f"Dataset prêt : {X.shape[0]} issues et {X.shape[1]} caractéristiques")
+    else:
+        X, y = load_data_and_features()
 
     train_cfg = CONFIG["training"]
     random_state = train_cfg["random_state"]
@@ -55,7 +63,7 @@ def tune_all_models(n_trials_ridge = 50, n_trials_rf = 40, n_trials_lgbm = 80, n
 
     # Regroupe Train et Dev (85 % des données) pour la validation croisée (X_test reste totalement vierge).
     X_cv = np.vstack((X_train, X_dev))
-    y_cv = np.concatenate((y_train, y_dev))
+    y_cv = np.concatenate((y_train, y_dev)) 
     y_cv_log = np.log1p(y_cv)
 
     kf = KFold(n_splits=n_splits, shuffle=True, random_state=random_state)
